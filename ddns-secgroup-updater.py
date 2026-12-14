@@ -10,13 +10,13 @@ Config (INI, default /etc/ddns-secgroup-updater/config.ini):
     region = RegionOne          ; optional
     interface = public          ; optional
 
-    [dnsgroup:hpc-users]
+    [dnsgroup:default-group]
     hosts =
         bob-example.duckdns.org
         carol-example.duckdns.org
 
-    [secgroup:ddns-hpc-users]
-    dns_groups = hpc-users      ; one or more [dnsgroup:*] names
+    [secgroup:default-group]
+    dns_groups = default-group  ; one or more [dnsgroup:*] names
     ports = tcp:22              ; proto[:port[-port]] list, or "any"
     ipv6 = true                 ; also allow AAAA records (default true)
     create = true               ; create the security group if missing

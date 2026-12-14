@@ -29,12 +29,16 @@ Safety behaviour:
 As root, on the machine that should run the updater:
 
 ```sh
-sudo OS_APPLICATION_CREDENTIAL_ID=<id> OS_APPLICATION_CREDENTIAL_SECRET=<secret> ./install.sh
+sudo OS_APPLICATION_CREDENTIAL_ID=<id> OS_APPLICATION_CREDENTIAL_SECRET=<secret> \
+     DDNS_HOSTS="alice-example.duckdns.org bob-example.duckdns.org" ./install.sh
 ```
 
-Or run `sudo ./install.sh` interactively and it will prompt you, with the secret
-hidden. Leave the prompts blank to write `CHANGE_ME` placeholders and fill them
-in later.
+Or run `sudo ./install.sh` interactively and it will prompt for the credential
+(secret hidden) and the DNS names. Leave the prompts blank to write `CHANGE_ME`
+placeholders and fill them in later.
+
+The new config has one DNS group and one security group, both named
+`default-group`.
 
 The installer:
 
@@ -42,7 +46,7 @@ The installer:
 - installs `ddns-secgroup-updater.service` and `.timer` into `/etc/systemd/system/`
 - creates `/etc/ddns-secgroup-updater/config.ini` (0644) and
   `/etc/ddns-secgroup-updater/secret` (root:root 0600) **only if they don't exist**
-- if the credential is set, does a dry run and enables the timer once it passes
+- if no `CHANGE_ME` placeholders remain, does a dry run and enables the timer once it passes
 
 Re-running the installer upgrades the script and units and keeps your config.
 
@@ -75,7 +79,7 @@ Every other API call made with this credential is refused (HTTP 401). In
 particular it cannot attach the group to servers. Do that yourself:
 
 ```sh
-openstack server add security group <server> ddns-hpc-users
+openstack server add security group <server> default-group
 ```
 
 If the security group already exists, you can drop the `POST`/`PUT`/`DELETE`
@@ -95,14 +99,14 @@ region = RegionOne
 interface = public
 
 # Named lists of hostnames (whitespace, newline or comma separated)
-[dnsgroup:hpc-users]
+[dnsgroup:default-group]
 hosts =
     bob-example.duckdns.org
     carol-example.duckdns.org
 
 # One section per security group to maintain
-[secgroup:ddns-hpc-users]
-dns_groups = hpc-users
+[secgroup:default-group]
+dns_groups = default-group
 ports = tcp:22
 ipv6 = true
 create = true
@@ -125,7 +129,7 @@ DNS groups:
 hosts = alice-example.duckdns.org
 
 [secgroup:ddns-ssh]
-dns_groups = hpc-users admins
+dns_groups = default-group admins
 ports = tcp:22
 
 [secgroup:ddns-web]

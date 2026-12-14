@@ -9,10 +9,12 @@
 # The application credential can be supplied via environment variables
 # (preferred over arguments, which would show up in `ps`):
 #
-#   sudo OS_APPLICATION_CREDENTIAL_ID=... OS_APPLICATION_CREDENTIAL_SECRET=... ./install.sh
+#   sudo OS_APPLICATION_CREDENTIAL_ID=... OS_APPLICATION_CREDENTIAL_SECRET=... \
+#        DDNS_HOSTS="a.duckdns.org b.duckdns.org" ./install.sh
 #
-# otherwise you are prompted for it when run interactively. Leave the prompt
-# blank to write placeholders and fill them in later.
+# otherwise you are prompted for them when run interactively. Leave a prompt
+# blank to write CHANGE_ME placeholders and fill them in later; the timer is
+# only enabled once no placeholders remain.
 #
 # Existing config.ini and secret files are never overwritten.
 set -eu
@@ -25,6 +27,7 @@ AUTH_URL=${OS_AUTH_URL:-https://keystone.example.com:5000}
 REGION=${OS_REGION_NAME:-RegionOne}
 CRED_ID=${OS_APPLICATION_CREDENTIAL_ID:-}
 CRED_SECRET=${OS_APPLICATION_CREDENTIAL_SECRET:-}
+HOSTS=${DDNS_HOSTS:-}
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "install.sh must be run as root" >&2
@@ -51,6 +54,19 @@ if [ ! -e "$SECRET" ] && [ -z "$CRED_SECRET" ] && [ -t 0 ]; then
     stty echo
     echo
 fi
+if [ ! -e "$CONFIG" ] && [ -z "$HOSTS" ] && [ -t 0 ]; then
+    printf "DNS names to allow, space or comma separated (blank to fill in later): "
+    read -r HOSTS
+fi
+
+# One hostname per indented line under "hosts =".
+HOSTS_BLOCK=""
+for h in $(printf '%s' "$HOSTS" | tr ',' ' '); do
+    HOSTS_BLOCK="$HOSTS_BLOCK
+    $h"
+done
+[ -n "$HOSTS_BLOCK" ] || HOSTS_BLOCK="
+    CHANGE_ME"
 
 if [ -e "$CONFIG" ]; then
     echo "Keeping existing $CONFIG"
@@ -70,10 +86,8 @@ interface = public
 # DNS groups: named lists of hostnames (whitespace, newline or comma separated)
 # ---------------------------------------------------------------------------
 
-[dnsgroup:hpc-users]
-hosts =
-    bob-example.duckdns.org
-    carol-example.duckdns.org
+[dnsgroup:default-group]
+hosts =$HOSTS_BLOCK
 
 # ---------------------------------------------------------------------------
 # Security groups: each one allows ingress from every IP in its DNS groups.
@@ -83,8 +97,8 @@ hosts =
 #   create      create the security group if it does not exist (default true)
 # ---------------------------------------------------------------------------
 
-[secgroup:ddns-hpc-users]
-dns_groups = hpc-users
+[secgroup:default-group]
+dns_groups = default-group
 ports = tcp:22
 ipv6 = true
 create = true
@@ -106,7 +120,7 @@ chmod 0600 "$SECRET"
 
 if grep -q CHANGE_ME "$CONFIG" "$SECRET"; then
     echo
-    echo "Set the application credential ID in $CONFIG and the secret in $SECRET, then run:"
+    echo "Replace every CHANGE_ME (credential ID and hosts in $CONFIG, secret in $SECRET), then run:"
     echo "  ddns-secgroup-updater --dry-run"
     echo "  systemctl enable --now ddns-secgroup-updater.timer"
     exit 0
