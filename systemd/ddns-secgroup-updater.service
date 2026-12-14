@@ -6,10 +6,10 @@ After=network-online.target nss-lookup.target
 
 [Service]
 Type=oneshot
-# The config holds the application credential secret and stays root-only;
-# systemd hands a private copy to the unprivileged dynamic user.
-LoadCredential=config:/etc/ddns-secgroup-updater.ini
-ExecStart=/usr/local/bin/ddns-secgroup-updater --config ${CREDENTIALS_DIRECTORY}/config
+# The secret file stays root-only (0600); systemd hands a private copy
+# to the unprivileged dynamic user.
+LoadCredential=secret:/etc/ddns-secgroup-updater/secret
+ExecStart=/usr/local/bin/ddns-secgroup-updater --config /etc/ddns-secgroup-updater/config.ini --secret-file ${CREDENTIALS_DIRECTORY}/secret
 TimeoutStartSec=120
 
 DynamicUser=yes

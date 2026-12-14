@@ -2,6 +2,10 @@
 # Install ddns-secgroup-updater, its systemd service/timer and a boilerplate
 # config. Run as root.
 #
+# Files:
+#   /etc/ddns-secgroup-updater/config.ini  settings, DNS groups, security groups (0644)
+#   /etc/ddns-secgroup-updater/secret      application credential secret only (0600)
+#
 # The application credential can be supplied via environment variables
 # (preferred over arguments, which would show up in `ps`):
 #
@@ -10,11 +14,13 @@
 # otherwise you are prompted for it when run interactively. Leave the prompt
 # blank to write placeholders and fill them in later.
 #
-# An existing /etc/ddns-secgroup-updater.ini is never overwritten.
+# Existing config.ini and secret files are never overwritten.
 set -eu
 cd "$(dirname "$0")"
 
-CONFIG=/etc/ddns-secgroup-updater.ini
+CONFIG_DIR=/etc/ddns-secgroup-updater
+CONFIG=$CONFIG_DIR/config.ini
+SECRET=$CONFIG_DIR/secret
 AUTH_URL=${OS_AUTH_URL:-https://keystone.example.com:5000}
 REGION=${OS_REGION_NAME:-RegionOne}
 CRED_ID=${OS_APPLICATION_CREDENTIAL_ID:-}
@@ -31,15 +37,32 @@ install -m 0644 systemd/ddns-secgroup-updater.timer /etc/systemd/system/
 systemctl daemon-reload
 echo "Installed /usr/local/bin/ddns-secgroup-updater and systemd units"
 
-write_config() {
-    umask 077
+install -d -m 0755 -o root -g root "$CONFIG_DIR"
+
+# Prompt only for what is missing.
+if [ ! -e "$CONFIG" ] && [ -z "$CRED_ID" ] && [ -t 0 ]; then
+    printf "OpenStack application credential ID (blank to fill in later): "
+    read -r CRED_ID
+fi
+if [ ! -e "$SECRET" ] && [ -z "$CRED_SECRET" ] && [ -t 0 ]; then
+    printf "Application credential secret (blank to fill in later): "
+    stty -echo
+    read -r CRED_SECRET || true
+    stty echo
+    echo
+fi
+
+if [ -e "$CONFIG" ]; then
+    echo "Keeping existing $CONFIG"
+else
     cat > "$CONFIG.tmp" <<EOF
-# $CONFIG  (contains a secret: keep it root:root 0600)
+# $CONFIG
+# The application credential secret lives in a separate root-only file.
 
 [openstack]
 auth_url = $AUTH_URL
-application_credential_id = $1
-application_credential_secret = $2
+application_credential_id = ${CRED_ID:-CHANGE_ME}
+application_credential_secret_file = $SECRET
 region = $REGION
 interface = public
 
@@ -66,34 +89,24 @@ ports = tcp:22
 ipv6 = true
 create = true
 EOF
-    chown root:root "$CONFIG.tmp"
-    chmod 0600 "$CONFIG.tmp"
+    chmod 0644 "$CONFIG.tmp"
     mv "$CONFIG.tmp" "$CONFIG"
-}
-
-if [ -e "$CONFIG" ]; then
-    echo "Keeping existing $CONFIG"
-    chown root:root "$CONFIG"
-    chmod 0600 "$CONFIG"
-else
-    if [ -z "$CRED_ID" ] && [ -t 0 ]; then
-        printf "OpenStack application credential ID (blank to fill in later): "
-        read -r CRED_ID
-        if [ -n "$CRED_ID" ]; then
-            printf "Application credential secret: "
-            stty -echo
-            read -r CRED_SECRET
-            stty echo
-            echo
-        fi
-    fi
-    write_config "${CRED_ID:-CHANGE_ME}" "${CRED_SECRET:-CHANGE_ME}"
     echo "Created $CONFIG"
 fi
 
-if grep -q CHANGE_ME "$CONFIG"; then
+if [ -e "$SECRET" ]; then
+    echo "Keeping existing $SECRET"
+else
+    (umask 077; printf '%s\n' "${CRED_SECRET:-CHANGE_ME}" > "$SECRET.tmp")
+    mv "$SECRET.tmp" "$SECRET"
+    echo "Created $SECRET"
+fi
+chown root:root "$SECRET"
+chmod 0600 "$SECRET"
+
+if grep -q CHANGE_ME "$CONFIG" "$SECRET"; then
     echo
-    echo "Edit $CONFIG to set the application credential, then run:"
+    echo "Set the application credential ID in $CONFIG and the secret in $SECRET, then run:"
     echo "  ddns-secgroup-updater --dry-run"
     echo "  systemctl enable --now ddns-secgroup-updater.timer"
     exit 0
@@ -104,6 +117,6 @@ if /usr/local/bin/ddns-secgroup-updater --config "$CONFIG" --dry-run; then
     systemctl enable --now ddns-secgroup-updater.timer
     echo "Enabled ddns-secgroup-updater.timer"
 else
-    echo "Dry run failed; fix $CONFIG then run: systemctl enable --now ddns-secgroup-updater.timer" >&2
+    echo "Dry run failed; fix $CONFIG / $SECRET then run: systemctl enable --now ddns-secgroup-updater.timer" >&2
     exit 1
 fi

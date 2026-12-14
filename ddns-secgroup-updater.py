@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Keep OpenStack security groups in sync with the IPs of a set of DNS names.
 
-Config (INI, default /etc/ddns-secgroup-updater.ini):
+Config (INI, default /etc/ddns-secgroup-updater/config.ini):
 
     [openstack]
     auth_url = https://keystone.example.com:5000
     application_credential_id = ...
-    application_credential_secret = ...
+    application_credential_secret_file = /etc/ddns-secgroup-updater/secret
     region = RegionOne          ; optional
     interface = public          ; optional
 
@@ -25,6 +25,10 @@ Only ingress rules whose description starts with "ddns-secgroup-updater:" are
 managed; any other rules in the group are left untouched. If a DNS name fails
 to resolve, its existing rules are kept rather than removed.
 
+The secret file (mode 0600) holds only the application credential secret.
+--secret-file overrides the path in the config; the systemd unit uses it to
+pass the secret in via LoadCredential.
+
 Uses only the Python standard library.
 """
 
@@ -39,7 +43,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-DEFAULT_CONFIG = "/etc/ddns-secgroup-updater.ini"
+DEFAULT_CONFIG = "/etc/ddns-secgroup-updater/config.ini"
 DESC_PREFIX = "ddns-secgroup-updater:"
 USER_AGENT = "ddns-secgroup-updater/1.0"
 HTTP_TIMEOUT = 30
@@ -200,7 +204,18 @@ def parse_ports(value):
     return specs
 
 
-def load_config(path):
+def read_secret(path):
+    try:
+        with open(path) as f:
+            secret = f.read().strip()
+    except OSError as e:
+        raise ConfigError(f"cannot read secret file: {e}") from None
+    if not secret:
+        raise ConfigError(f"secret file {path} is empty")
+    return secret
+
+
+def load_config(path, secret_file=None):
     cp = configparser.ConfigParser(interpolation=None)
     if not cp.read(path):
         raise ConfigError(f"cannot read config file {path}")
@@ -212,12 +227,15 @@ def load_config(path):
         os_cfg = {
             "auth_url": o["auth_url"],
             "cred_id": o["application_credential_id"],
-            "cred_secret": o["application_credential_secret"],
             "region": o.get("region") or None,
             "interface": o.get("interface", "public"),
         }
     except KeyError as e:
         raise ConfigError(f"[openstack] missing {e.args[0]}") from None
+    secret_file = secret_file or o.get("application_credential_secret_file")
+    if not secret_file:
+        raise ConfigError("[openstack] missing application_credential_secret_file")
+    os_cfg["cred_secret"] = read_secret(secret_file)
 
     dns_groups = {}
     secgroups = {}
@@ -360,6 +378,8 @@ def sync_secgroup(osc, name, cfg, dns_groups, resolved, dry_run):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("-c", "--config", default=DEFAULT_CONFIG, help=f"default {DEFAULT_CONFIG}")
+    ap.add_argument("-s", "--secret-file",
+                    help="override application_credential_secret_file from the config")
     ap.add_argument("-n", "--dry-run", action="store_true", help="show changes without applying")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
@@ -370,7 +390,7 @@ def main(argv=None):
     )
 
     try:
-        os_cfg, dns_groups, secgroups = load_config(args.config)
+        os_cfg, dns_groups, secgroups = load_config(args.config, args.secret_file)
     except ConfigError as e:
         log.error("config error: %s", e)
         return 2
