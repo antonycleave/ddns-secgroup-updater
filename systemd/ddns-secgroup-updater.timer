@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodically sync OpenStack security groups with dynamic DNS addresses
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+RandomizedDelaySec=15s
+AccuracySec=10s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
